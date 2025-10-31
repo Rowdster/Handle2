@@ -138,7 +138,7 @@ public static class HandleInfoRetriever
                         {
                             Pid = pid.ToUInt64(),
                             Handles = currentHandles,
-                            ModuleNames = moduleNames
+                            ModuleNames = moduleNames,
                         };
                         (procInfo.DomainName, procInfo.UserName) = ProcessUtils.GetOwnerDomainAndUserNames(currentOpenedProcess);
                         procInfo.ProcessExecutablePath = ProcessUtils.GetProcessExeFullName(currentOpenedProcess);
@@ -163,13 +163,87 @@ public static class HandleInfoRetriever
 
     public static IEnumerable<ProcessInfo> GetProcInfosLockingPath(string path)
     {
+        return GetProcInfosLockingPath(path, extensions: null, filesOnly: false);
+    }
+
+    public static IEnumerable<ProcessInfo> GetProcInfosLockingPath(string path, IEnumerable<string>? extensions, bool filesOnly)
+    {
         path = FileUtils.ToCanonicalPath(path);
-        if (path.EndsWith('\\'))
+        var extArray = extensions?.Where(e => !string.IsNullOrWhiteSpace(e))
+            .Select(e => e.StartsWith('.') ? e[1..] : e)
+            .Distinct(StringComparer.InvariantCultureIgnoreCase)
+            .ToArray();
+
+        string? Normalize(string? fileName)
         {
-            // if the path is a directory, then we need to get all files located in that directory
-            return GetProcInfos(fileName => fileName?.StartsWith(path, StringComparison.InvariantCultureIgnoreCase) == true);
+            if (fileName is null)
+            {
+                return null;
+            }
+
+            // Remove potential long-path prefixes or UNC prefixes left over (defense-in-depth).
+            if (fileName.StartsWith("\\\\?\\UNC\\", StringComparison.InvariantCultureIgnoreCase))
+            {
+                fileName = "\\" + fileName.Substring("\\\\?\\UNC\\".Length);
+            }
+            else if (fileName.StartsWith("\\\\?\\", StringComparison.InvariantCultureIgnoreCase))
+            {
+                fileName = fileName.Substring(4);
+            }
+
+            return fileName;
         }
 
-        return GetProcInfos(fileName => string.Equals(fileName, path, StringComparison.InvariantCultureIgnoreCase) == true);
+        bool Matches(string? rawFileName)
+        {
+            var fileName = Normalize(rawFileName);
+            if (fileName is null)
+            {
+                return false;
+            }
+
+            var isFolderSearch = path.EndsWith('\\');
+
+            bool pathMatch = isFolderSearch
+                ? fileName.StartsWith(path, StringComparison.InvariantCultureIgnoreCase)
+                : string.Equals(fileName, path, StringComparison.InvariantCultureIgnoreCase);
+
+            if (!pathMatch)
+            {
+                return false;
+            }
+
+            if (extArray is null || extArray.Length == 0)
+            {
+                return true; // no extension filtering requested
+            }
+
+            var fileExt = System.IO.Path.GetExtension(fileName);
+            if (string.IsNullOrEmpty(fileExt))
+            {
+                return false; // we only care about files with extensions when filtering
+            }
+
+            fileExt = fileExt.TrimStart('.');
+            return extArray.Any(e => string.Equals(e, fileExt, StringComparison.InvariantCultureIgnoreCase));
+        }
+
+        var procInfos = GetProcInfos(Matches);
+
+        if (!filesOnly)
+        {
+            return procInfos;
+        }
+
+        // Remove handles that represent folders when filesOnly is true.
+        return procInfos.Select(p => new ProcessInfo
+        {
+            Pid = p.Pid,
+            ProcessExecutablePath = p.ProcessExecutablePath,
+            UserName = p.UserName,
+            DomainName = p.DomainName,
+            ModuleNames = p.ModuleNames,
+            Handles = p.Handles.Where(h => h.FullNameIfItIsAFileOrAFolder != null && !h.FullNameIfItIsAFileOrAFolder.EndsWith('\\')),
+        }).Where(p => p.Handles.Any() || p.ModuleNames.Any());
     }
 }

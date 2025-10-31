@@ -59,7 +59,10 @@ Parser.Default.ParseArguments<Options>(args)
 
         if (o.Path != null && !o.Json)
         {
-            foreach (var procWithHandles in HandleInfoRetriever.GetProcInfosLockingPath(o.Path))
+            var extensions = o.Extensions?.Split(new[]{','}, StringSplitOptions.RemoveEmptyEntries)
+                .Select(e => e.Trim())
+                .ToArray();
+            foreach (var procWithHandles in HandleInfoRetriever.GetProcInfosLockingPath(o.Path, extensions, o.FilesOnly))
             {
                 Console.WriteLine($"{procWithHandles.ProcessExecutablePath} pid: {procWithHandles.Pid} {procWithHandles.DomainName}/{procWithHandles.UserName}");
 
@@ -79,7 +82,10 @@ Parser.Default.ParseArguments<Options>(args)
 
         if (o.Path != null && o.Json)
         {
-            var processesLockingPath = HandleInfoRetriever.GetProcInfosLockingPath(o.Path);
+            var extensions = o.Extensions?.Split(new[]{','}, StringSplitOptions.RemoveEmptyEntries)
+                .Select(e => e.Trim())
+                .ToArray();
+            var processesLockingPath = HandleInfoRetriever.GetProcInfosLockingPath(o.Path, extensions, o.FilesOnly);
             Console.Write(JsonSerializer.Serialize(processesLockingPath, jsonSerializationOptions));
         }
     });
@@ -103,4 +109,10 @@ public sealed class Options
 
     [Option("dump-all-handles", Required = true, Default = false, SetName = "dump-all-handles", HelpText = "Displays information about all system handles and modules")]
     public bool DumpAllHandles { get; set; }
+
+    [Option("extensions", Required = false, HelpText = "Optional comma-separated list of file extensions (e.g. dll,exe) to restrict results when used with --path.")]
+    public string? Extensions { get; set; }
+
+    [Option("files-only", Required = false, Default = false, HelpText = "When used with --path, exclude directory handles and only list file handles (and modules).")]
+    public bool FilesOnly { get; set; }
 }
